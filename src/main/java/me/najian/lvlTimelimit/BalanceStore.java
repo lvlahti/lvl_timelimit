@@ -21,6 +21,7 @@ final class BalanceStore {
     private final ExecutorService writer = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("lvl-timelimit-sqlite").factory());
     private CompletableFuture<Void> saving = CompletableFuture.completedFuture(null);
+    private volatile TimeLedger.Period savedPeriod;
 
     BalanceStore(Path path, Supplier<Collection<TimeLedger.Account>> legacy, Logger log)
             throws SQLException, ClassNotFoundException {
@@ -53,6 +54,12 @@ final class BalanceStore {
             } else if (version != 1) {
                 throw new SQLException("Unsupported time database version: " + version);
             }
+            try (var stmt = db.createStatement()) {
+                stmt.executeUpdate("CREATE TABLE IF NOT EXISTS refill_period (id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL, day INTEGER NOT NULL)");
+                try (var rows = stmt.executeQuery("SELECT policy, day FROM refill_period WHERE id=1")) {
+                    if (rows.next()) savedPeriod = new TimeLedger.Period(rows.getString(1), rows.getLong(2));
+                }
+            }
             db.commit();
         } catch (SQLException | RuntimeException e) {
             try { db.rollback(); } finally { db.close(); }
@@ -69,8 +76,10 @@ final class BalanceStore {
         return accounts;
     }
 
-    private void save(Map<String, TimeLedger.Account> batch) throws SQLException {
-        if (batch.isEmpty()) return;
+    TimeLedger.Period period() { return savedPeriod; }
+
+    private void save(Map<String, TimeLedger.Account> batch, TimeLedger.Period period) throws SQLException {
+        if (batch.isEmpty() && java.util.Objects.equals(period, savedPeriod)) return;
         try (var delete = db.prepareStatement("DELETE FROM accounts WHERE id=?");
              var upsert = db.prepareStatement("INSERT INTO accounts (id, name, remaining_ms) VALUES (?, ?, ?) " +
                      "ON CONFLICT(id) DO UPDATE SET name=excluded.name, remaining_ms=excluded.remaining_ms")) {
@@ -88,7 +97,15 @@ final class BalanceStore {
             }
             delete.executeBatch();
             upsert.executeBatch();
+            if (period != null) {
+                try (var marker = db.prepareStatement("INSERT INTO refill_period VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET policy=excluded.policy, day=excluded.day")) {
+                    marker.setString(1, period.policy());
+                    marker.setLong(2, period.day());
+                    marker.executeUpdate();
+                }
+            }
             db.commit();
+            savedPeriod = period;
         } catch (SQLException e) {
             db.rollback();
             throw e;
@@ -99,10 +116,11 @@ final class BalanceStore {
     void checkpoint(TimeLedger ledger) {
         if (!saving.isDone()) return;
         var batch = ledger.drain();
-        if (batch.isEmpty()) return;
+        var period = ledger.period();
+        if (batch.isEmpty() && java.util.Objects.equals(period, savedPeriod)) return;
         saving = CompletableFuture.runAsync(() -> {
             try {
-                save(batch);
+                save(batch, period);
             } catch (SQLException e) {
                 ledger.retry(batch);
                 log.log(Level.SEVERE, "Could not save playtime. Pending changes will be retried.", e);
@@ -113,7 +131,7 @@ final class BalanceStore {
     void close(TimeLedger ledger) throws SQLException {
         try {
             saving.join();
-            if (ledger != null) save(ledger.drain());
+            if (ledger != null) save(ledger.drain(), ledger.period());
         } finally {
             writer.shutdown();
             db.close();

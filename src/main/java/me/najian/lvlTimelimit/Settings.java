@@ -6,13 +6,18 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.time.ZoneId;
+import java.time.DayOfWeek;
+import java.time.LocalTime;
+import java.util.Locale;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
-record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedule, Messages messages) {
+record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedule, Messages messages, Refill refill) {
+    long grant() { return refill.mode() == Refill.Mode.MANUAL ? defaultBalance : refill.balance(); }
+
     static Settings read(YamlConfiguration config, YamlConfiguration schedule, Messages messages) {
         long defaultBalance = TimeLedger.minutes(integer(config.get("default-time", 5)));
         Object rawWarnings = config.get("warning-minutes", List.of(60, 30, 10, 5, 2, 1));
@@ -28,15 +33,29 @@ record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedul
         }
         ConfigurationSection days = schedule.getConfigurationSection("days");
         if (days == null) throw new IllegalArgumentException("schedule.yml needs a days mapping");
+        var zone = ZoneId.of(schedule.getString("timezone"));
+        var mode = Refill.Mode.valueOf(config.getString("refill.mode", "manual").toUpperCase(Locale.ROOT));
+        var refill = new Refill(mode, DayOfWeek.valueOf(config.getString("refill.day", "MONDAY").toUpperCase(Locale.ROOT)),
+                LocalTime.parse(config.getString("refill.time", "00:00")), zone,
+                TimeLedger.minutes(integer(config.get("refill.minutes", 60))));
+        if (schedule.contains("exceptions") && !schedule.isConfigurationSection("exceptions")) {
+            throw new IllegalArgumentException("exceptions must be a mapping of dates to windows");
+        }
+        return new Settings(defaultBalance, List.copyOf(thresholds),
+                new WeeklySchedule(schedule.getBoolean("enabled"), zone, windows(days),
+                        windows(schedule.getConfigurationSection("exceptions"))), messages, refill);
+    }
+
+    private static Map<String, List<String>> windows(ConfigurationSection days) {
         Map<String, List<String>> windows = new HashMap<>();
+        if (days == null) return windows;
         for (var entry : days.getValues(false).entrySet()) {
             if (!(entry.getValue() instanceof List<?> ranges) || !ranges.stream().allMatch(String.class::isInstance)) {
                 throw new IllegalArgumentException("Expected a list of windows for " + entry.getKey());
             }
             windows.put(entry.getKey(), ranges.stream().map(String.class::cast).toList());
         }
-        return new Settings(defaultBalance, List.copyOf(thresholds),
-                new WeeklySchedule(schedule.getBoolean("enabled"), ZoneId.of(schedule.getString("timezone")), windows), messages);
+        return windows;
     }
 
     // When a lag spike crosses several thresholds, send only the most urgent warning.

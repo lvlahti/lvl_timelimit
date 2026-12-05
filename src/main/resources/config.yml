@@ -2,5 +2,12 @@
 default-time: 5
 check-updates: true
 
+# manual / daily / weekly. The clock uses schedule.yml's timezone.
+refill:
+  mode: manual
+  day: MONDAY
+  time: "00:00"
+  minutes: 60
+
 # با عبور از هر آستانه یک پیام ارسال می‌شود. فهرست خالی هشدارها را خاموش می‌کند.
 warning-minutes: [60, 30, 10, 5, 2, 1]

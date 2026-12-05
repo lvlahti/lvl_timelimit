@@ -19,6 +19,8 @@ final class TimeLedger {
     private final Map<String, Set<String>> byName = new HashMap<>();
     private final Map<String, Long> sessions = new HashMap<>();
     private Map<String, Account> dirty = new HashMap<>();
+    private Period period;
+    record Period(String policy, long day) {}
 
     record Account(String id, String name, long balance) {}
     record Join(boolean first, long balance) {}
@@ -70,9 +72,14 @@ final class TimeLedger {
     }
 
     synchronized long admission(UUID uuid, String name, long defaultBalance, long now) {
+        Long saved = recorded(uuid, name, now);
+        return saved == null ? defaultBalance : saved;
+    }
+
+    synchronized Long recorded(UUID uuid, String name, long now) {
         Account account = accounts.get(uuid.toString());
-        if (account == null) account = accounts.get(pending(name));
-        return account == null ? defaultBalance : remaining(account, now);
+        if (account == null && name != null) account = accounts.get(pending(name));
+        return account == null ? null : remaining(account, now);
     }
 
     synchronized Join join(UUID uuid, String name, long defaultBalance, long now) {
@@ -123,6 +130,26 @@ final class TimeLedger {
     synchronized Long lookup(String target, long now) {
         Account account = accounts.get(targetId(target));
         return account == null ? null : remaining(account, now);
+    }
+
+    synchronized Period period() { return period; }
+
+    synchronized void restorePeriod(Period saved) { period = saved; }
+
+    synchronized boolean refillDue(Refill policy, java.time.Instant instant) {
+        return period != null && !policy.key().isEmpty() && period.policy.equals(policy.key())
+                && policy.period(instant) > period.day;
+    }
+
+    synchronized void applyRefill(Refill policy, java.time.Instant instant, long now) {
+        String key = policy.key();
+        if (key.isEmpty()) {
+            period = new Period("", 0);
+            return;
+        }
+        long day = policy.period(instant);
+        if (refillDue(policy, instant)) edit(Action.SET, "all", policy.balance(), 0, now);
+        if (period == null || !period.policy.equals(key) || day > period.day) period = new Period(key, day);
     }
 
     private static long changed(Action action, long balance, long amount, long defaultBalance) {

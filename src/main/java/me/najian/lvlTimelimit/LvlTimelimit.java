@@ -1,5 +1,7 @@
 package me.najian.lvlTimelimit;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -18,13 +20,17 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
@@ -37,6 +43,7 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private TimeLedger ledger;
     private BalanceStore store;
     private UpdateCheck updates;
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd EEEE HH:mm z", Locale.forLanguageTag("fa"));
 
     @Override public void onEnable() {
         try (var reader = new InputStreamReader(Objects.requireNonNull(getResource("messages.yml")), StandardCharsets.UTF_8)) {
@@ -82,12 +89,15 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
                     () -> Settings.legacy(config), getLogger());
             try {
                 ledger = new TimeLedger(database.load());
+                ledger.restorePeriod(database.period());
             } catch (SQLException | RuntimeException e) {
                 database.close(null);
                 throw e;
             }
             store = database;
         }
+        ledger.applyRefill(next.refill(), Instant.now(), now());
+        store.checkpoint(ledger);
         settings = next;
         if (starting) {
             for (Player player : Bukkit.getOnlinePlayers()) begin(player);
@@ -98,17 +108,133 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
 
     private static long now() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()); }
 
+    public Long finderRemainingMillis(UUID player, String name) {
+        return settings == null ? null : ledger.recorded(player, name, now());
+    }
+
+    /** Called on the server thread by the authenticated Finder Bridge. */
+    public String finderTimeLimit(String json) {
+        if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Server thread required");
+        var result = new JsonObject();
+        try {
+            if (settings == null) throw new IllegalArgumentException("TimeLimit could not load its settings.");
+            var request = JsonParser.parseString(json).getAsJsonObject();
+            switch (request.get("action").getAsString()) {
+                case "timelimit-read", "timelimit-save" -> editFile(request, result);
+                case "timelimit-balance" -> {
+                    String target = request.get("target").getAsString();
+                    String action = request.get("operation").getAsString();
+                    if (action.equals("left")) {
+                        Long balance = ledger.lookup(target, now());
+                        if (balance == null) throw new IllegalArgumentException("Player has no recorded balance.");
+                        result.addProperty("remainingMillis", balance);
+                    } else {
+                        if (!EDIT_COMMANDS.contains(action)) throw new IllegalArgumentException("Unknown balance operation.");
+                        String[] args = action.equals("reset") ? new String[]{action, target}
+                                : new String[]{action, target, request.get("minutes").getAsString()};
+                        edit(Bukkit.getConsoleSender(), settings, action, args);
+                        result.addProperty("saved", true);
+                    }
+                }
+                default -> throw new IllegalArgumentException("Unknown TimeLimit operation.");
+            }
+        } catch (Exception e) {
+            result.addProperty("error", e.getMessage() == null ? "TimeLimit operation failed." : e.getMessage());
+        }
+        return result.toString();
+    }
+
+    private void editFile(JsonObject request, JsonObject result) throws IOException, InvalidConfigurationException {
+        String file = request.get("file").getAsString();
+        if (!List.of("config.yml", "schedule.yml", "messages.yml").contains(file)) {
+            throw new IllegalArgumentException("Unknown TimeLimit settings file.");
+        }
+        var path = getDataFolder().toPath().resolve(file);
+        if (Files.size(path) > 32768) throw new IllegalArgumentException("Settings file exceeds 32 KiB. Edit it on the server.");
+        String original = Files.readString(path);
+        String revision = UUID.nameUUIDFromBytes(original.getBytes(StandardCharsets.UTF_8)).toString();
+        if (request.get("action").getAsString().equals("timelimit-save")) {
+            if (!revision.equals(request.get("revision").getAsString())) {
+                throw new IllegalArgumentException("Settings changed on the server. Reload the file before saving.");
+            }
+            String edited = request.get("content").getAsString();
+            if (edited.getBytes(StandardCharsets.UTF_8).length > 32768) throw new IllegalArgumentException("Settings exceed 32 KiB.");
+            var replacement = new YamlConfiguration();
+            replacement.loadFromString(edited);
+            var config = file.equals("config.yml") ? replacement : yaml("config.yml");
+            var schedule = file.equals("schedule.yml") ? replacement : yaml("schedule.yml");
+            var messages = file.equals("messages.yml") ? replacement : yaml("messages.yml");
+            var next = Settings.read(config, schedule, Settings.Messages.read(messageDefaults, messages));
+            var temporary = Files.createTempFile(path.getParent(), "timelimit-", ".tmp");
+            try {
+                Files.writeString(temporary, edited);
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+            settings = next;
+            heartbeat();
+            store.checkpoint(ledger);
+            result.addProperty("saved", true);
+            result.addProperty("revision", UUID.nameUUIDFromBytes(edited.getBytes(StandardCharsets.UTF_8)).toString());
+        } else {
+            result.addProperty("revision", revision);
+            result.addProperty("content", editableSource(file, original));
+        }
+        Instant instant = Instant.now();
+        var current = settings;
+        if (!current.schedule().isOpen(instant)) {
+            Instant next = current.schedule().nextOpening(instant);
+            if (next != null) result.addProperty("nextOpening", DATE.format(next.atZone(current.schedule().zone)));
+        }
+        result.addProperty("open", current.schedule().isOpen(instant));
+        Instant refill = current.refill().next(instant);
+        if (refill != null) result.addProperty("nextRefill", DATE.format(refill.atZone(current.schedule().zone)));
+    }
+
+    private String editableSource(String file, String source) throws IOException, InvalidConfigurationException {
+        var existing = yaml(file);
+        var additions = new YamlConfiguration();
+        if (file.equals("config.yml") && !existing.contains("refill")) {
+            additions.set("refill.mode", "manual");
+            additions.set("refill.day", "MONDAY");
+            additions.set("refill.time", "00:00");
+            additions.set("refill.minutes", 60);
+        } else if (file.equals("schedule.yml") && !existing.contains("exceptions")) {
+            additions.createSection("exceptions");
+        } else if (file.equals("messages.yml")) {
+            for (String key : List.of("next-opening", "next-refill")) {
+                if (!existing.contains(key)) additions.set(key, messageDefaults.getString(key));
+            }
+        }
+        return additions.getKeys(false).isEmpty() ? source : source.stripTrailing() + "\n\n" + additions.saveToString();
+    }
+
+    private static net.kyori.adventure.text.Component accessMessage(Settings setting, String key, Instant now) {
+        var messages = setting.messages();
+        boolean closed = key.equals("closed") || key.equals("schedule-closed");
+        Instant next = closed ? setting.schedule().nextOpening(now) : setting.refill().next(now);
+        var result = messages.message(key, "timezone", setting.schedule().zone);
+        if (next != null) {
+            result = result.append(net.kyori.adventure.text.Component.newline())
+                    .append(messages.message(closed ? "next-opening" : "next-refill", "time", DATE.format(next.atZone(setting.schedule().zone))));
+        }
+        return result;
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) return;
         var current = settings;
+        Instant instant = Instant.now();
         var denied = AsyncPlayerPreLoginEvent.Result.KICK_OTHER;
         if (current == null) {
             event.disallow(denied, fallback.message("unavailable"));
-        } else if (!current.schedule().isOpen(Instant.now())) {
-            event.disallow(denied, current.messages().message("closed", "timezone", current.schedule().zone));
-        } else if (ledger.admission(event.getUniqueId(), event.getName(), current.defaultBalance(), now()) == 0) {
-            event.disallow(denied, current.messages().message("no-time"));
+        } else if (!current.schedule().isOpen(instant)) {
+            event.disallow(denied, accessMessage(current, "closed", instant));
+        } else if (ledger.admission(event.getUniqueId(), event.getName(), current.grant(), now()) == 0
+                && !(ledger.refillDue(current.refill(), instant) && current.refill().balance() > 0)) {
+            event.disallow(denied, accessMessage(current, "no-time", instant));
         }
     }
 
@@ -120,12 +246,14 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             player.kick(fallback.message("unavailable"));
             return;
         }
-        if (!current.schedule().isOpen(Instant.now())) {
-            player.kick(current.messages().message("closed", "timezone", current.schedule().zone));
+        Instant instant = Instant.now();
+        if (!current.schedule().isOpen(instant)) {
+            player.kick(accessMessage(current, "closed", instant));
             return;
         }
-        var joined = ledger.join(player.getUniqueId(), player.getName(), current.defaultBalance(), now());
-        if (joined.balance() == 0) player.kick(current.messages().message("no-time"));
+        ledger.applyRefill(current.refill(), instant, now());
+        var joined = ledger.join(player.getUniqueId(), player.getName(), current.grant(), now());
+        if (joined.balance() == 0) player.kick(accessMessage(current, "no-time", instant));
         else if (joined.first()) player.sendMessage(current.messages().balance("join-grant", player.getName(), joined.balance()));
         store.checkpoint(ledger);
     }
@@ -140,14 +268,20 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private void heartbeat() {
         var current = settings;
         if (current == null) return;
-        boolean open = current.schedule().isOpen(Instant.now());
+        Instant instant = Instant.now();
+        boolean open = current.schedule().isOpen(instant);
         long now = now();
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        boolean due = ledger.refillDue(current.refill(), instant);
+        ledger.applyRefill(current.refill(), instant, now);
+        if (due) store.checkpoint(ledger);
+        var players = Bukkit.getOnlinePlayers();
+        var closedMessage = open || players.isEmpty() ? null : accessMessage(current, "closed", instant);
+        for (Player player : players) {
             var step = ledger.tick(player.getUniqueId(), now);
             if (!open) {
-                player.kick(current.messages().message("closed", "timezone", current.schedule().zone));
+                player.kick(closedMessage);
             } else if (step != null) {
-                if (step.after() == 0) player.kick(current.messages().message("exhausted"));
+                if (step.after() == 0) player.kick(accessMessage(current, "exhausted", instant));
                 else {
                     long warning = current.warning(step);
                     if (warning > 0) player.sendMessage(current.messages().message("warning", "minutes", warning, "player", player.getName()));
@@ -193,7 +327,7 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
                 showSchedule(sender, current);
             } else if (action.equals("left") && args.length == 1) {
                 if (sender instanceof Player player) {
-                    long balance = ledger.admission(player.getUniqueId(), player.getName(), current.defaultBalance(), now());
+                    long balance = ledger.admission(player.getUniqueId(), player.getName(), current.grant(), now());
                     sender.sendMessage(msg.balance("left", player.getName(), balance));
                 } else sender.sendMessage(msg.message("console-target"));
             } else if (!admin) {
@@ -219,12 +353,12 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private void edit(CommandSender sender, Settings current, String action, String[] args) {
         var msg = current.messages();
         long amount = args.length == 3 ? TimeLedger.minutes(Long.parseLong(args[2])) : 0;
-        var result = ledger.edit(TimeLedger.Action.valueOf(action.toUpperCase(Locale.ROOT)), args[1], amount, current.defaultBalance(), now());
+        var result = ledger.edit(TimeLedger.Action.valueOf(action.toUpperCase(Locale.ROOT)), args[1], amount, current.grant(), now());
         store.checkpoint(ledger);
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (result.id() != null && !result.id().equals(player.getUniqueId().toString())) continue;
-            long balance = ledger.admission(player.getUniqueId(), player.getName(), current.defaultBalance(), now());
-            if (balance == 0) player.kick(msg.message("exhausted"));
+            long balance = ledger.admission(player.getUniqueId(), player.getName(), current.grant(), now());
+            if (balance == 0) player.kick(accessMessage(current, "exhausted", Instant.now()));
             else player.sendMessage(msg.balance("balance-updated", player.getName(), balance));
         }
         sender.sendMessage(result.id() == null ? msg.message("edit-all", "count", result.count())
@@ -238,7 +372,9 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             sender.sendMessage(msg.message("schedule-disabled"));
             return;
         }
-        sender.sendMessage(msg.message(schedule.isOpen(Instant.now()) ? "schedule-open" : "schedule-closed", "timezone", schedule.zone));
+        Instant instant = Instant.now();
+        sender.sendMessage(schedule.isOpen(instant) ? msg.message("schedule-open", "timezone", schedule.zone)
+                : accessMessage(current, "schedule-closed", instant));
         for (DayOfWeek day : DayOfWeek.values()) {
             var windows = schedule.windows(day);
             sender.sendMessage(msg.message("schedule-day", "day", msg.text("weekdays." + day),

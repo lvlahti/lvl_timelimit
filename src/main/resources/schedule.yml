@@ -1,6 +1,8 @@
 # پیش‌فرض: ورود در تمام روزهای هفته، ۲۴ ساعته باز است.
 # برای محدود کردن ورود، بازه‌ها را تغییر دهید، enabled را true کنید و /timelimit reload را بزنید.
 enabled: false
+# Date overrides replace that entire local day. Use [] to close it.
+exceptions: {}
 timezone: "Asia/Tehran"
 
 # فقط این بازه‌ها باز هستند. شروع شامل و پایان خارج از بازه است.

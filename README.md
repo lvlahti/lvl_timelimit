@@ -5,7 +5,7 @@ A Minecraft Java server plugin for Paper and Purpur 26.3. Give players a playtim
 ## نصب یا ارتقا
 
 1. سرور را متوقف کنید. در صورت ارتقا یک کپی از پوشهٔ `plugins/lvl-timelimit/` بگیرید.
-2. فایل `lvl-timelimit-1.1.0.jar` را از [GitHub Releases](https://github.com/lvlahti/lvl_timelimit/releases/tag/v1.1.0) در `plugins/` بگذارید. هنگام ارتقا JAR نسخهٔ قبلی را جایگزین کنید تا فقط یک نسخه از پلاگین نصب باشد.
+2. فایل `lvl-timelimit-1.2.0.jar` را در `plugins/` بگذارید. هنگام ارتقا JAR نسخهٔ قبلی را جایگزین کنید تا فقط یک نسخه از پلاگین نصب باشد.
 3. سرور را روشن کنید. در اولین اجرا، پلاگین فایل‌های زیر را در `plugins/lvl-timelimit/` می‌سازد.
 
 | فایل | کاربرد |
@@ -19,7 +19,19 @@ A Minecraft Java server plugin for Paper and Purpur 26.3. Give players a playtim
 
 ## سهمیهٔ بازی
 
-هر بازیکن جدید به‌صورت پیش‌فرض ۵ دقیقه زمان می‌گیرد. فقط زمان آنلاین از سهمیه کم می‌شود، حتی اگر یک نشست کمتر از یک دقیقه طول بکشد. سهمیه روی قطع اتصال، تغییر نام با UUID یکسان و راه‌اندازی مجدد عادی سرور حفظ می‌شود. این یک سهمیهٔ تجمعی است و با شروع روز یا باز شدن سرور دوباره شارژ نمی‌شود.
+در حالت دستی هر بازیکن جدید به‌صورت پیش‌فرض ۵ دقیقه زمان می‌گیرد. فقط زمان آنلاین از سهمیه کم می‌شود، حتی اگر یک نشست کمتر از یک دقیقه طول بکشد. سهمیه روی قطع اتصال، تغییر نام با UUID یکسان و راه‌اندازی مجدد عادی سرور حفظ می‌شود.
+
+برای شارژ دوره‌ای، در `config.yml` بخش `refill` را تنظیم کنید. منطقهٔ زمانی از `schedule.yml` می‌آید. در حالت `daily`، فیلد `day` کاربردی ندارد.
+
+```yaml
+refill:
+  mode: weekly
+  day: FRIDAY
+  time: "10:00"
+  minutes: 60
+```
+
+سهمیهٔ بازیکنان ثبت‌شده در مرز دوره روی مقدار تعیین‌شده تنظیم می‌شود. مانده به دورهٔ بعد منتقل نمی‌شود. فعال کردن یا تغییر زمان‌بندی شارژ، سهمیه‌های فعلی را تا مرز بعدی حفظ می‌کند. بازیکنان جدید در حالت دوره‌ای از ابتدا سهمیهٔ دوره را می‌گیرند. اگر سرور هنگام مرز دوره خاموش باشد، پلاگین در راه‌اندازی بعدی یک بار سهمیه‌ها را شارژ می‌کند.
 
 | دستور | کاربرد |
 | --- | --- |
@@ -29,7 +41,7 @@ A Minecraft Java server plugin for Paper and Purpur 26.3. Give players a playtim
 | `/timelimit set Alex 90` | تنظیم مانده روی ۹۰ دقیقه |
 | `/timelimit add Alex 15` | افزودن ۱۵ دقیقه به مانده |
 | `/timelimit remove Alex 10` | کم کردن ۱۰ دقیقه، تا حد صفر |
-| `/timelimit reset Alex` | بازگرداندن مانده به مقدار فعلی `default-time` |
+| `/timelimit reset Alex` | بازگرداندن مانده به سهمیهٔ حالت فعال |
 | `/timelimit reset all` | بازگرداندن سهمیهٔ همهٔ بازیکنان ثبت‌شده |
 | `/timelimit reload` | اعمال تنظیمات و متن‌های ویرایش‌شده |
 | `/timelimit help` | راهنمای دستورها |
@@ -57,6 +69,16 @@ days:
 - روز حذف‌شده یا با فهرست خالی بسته است، مگر بخشی که بازهٔ شب قبل به آن کشیده شده باشد. برای باز بودن کل یک روز از `["00:00-24:00"]` استفاده کنید.
 - نام روزها از `MONDAY` تا `SUNDAY` است. ساعت‌ها در قالب ۲۴ساعته و طبق منطقهٔ زمانی IANA انتخاب‌شده تفسیر می‌شوند. فایل تولیدشده هر هفت روز را دارد.
 - هنگام بسته شدن، ورود جدید رد می‌شود و بازیکنان آنلاین با پیام قابل تنظیم خارج می‌شوند. این بررسی در سرور با ۲۰ TPS حدود هر ثانیه انجام می‌شود. در نوبت باز بعدی هر بازیکن با ماندهٔ سهمیهٔ خودش برمی‌گردد.
+
+بخش `exceptions` در همان فایل برای تاریخ‌های خاص است. کل برنامهٔ آن تاریخ با این مقدار جایگزین می‌شود. از `[]` برای تعطیلی و از دو تاریخ جدا برای بازهٔ بعد از نیمه‌شب استفاده کنید.
+
+```yaml
+exceptions:
+  "2027-01-01": ["10:00-14:00"]
+  "2027-01-02": []
+```
+
+وقتی سرور بسته است، پیام زمان اولین بازگشایی معلوم را نشان می‌دهد. وقتی سهمیه تمام شود، اگر شارژ دوره‌ای فعال باشد زمان شارژ بعدی هم نمایش داده می‌شود. هر دو متن در `messages.yml` قابل تغییرند.
 
 ## متن‌ها و هشدارها
 
@@ -90,7 +112,7 @@ With JDK 25 and Maven 3.9 installed, run the following in the repository root.
 mvn clean verify
 ```
 
-The installable plugin is `target/lvl-timelimit-1.1.0.jar`. SQLite is supplied by the server. The test suite covers accounting, schedule boundaries, customizable messages, migration and persistence using a temporary SQLite database.
+The installable plugin is `target/lvl-timelimit-1.2.0.jar`. SQLite is supplied by the server. The test suite covers accounting, schedule boundaries, customizable messages, migration and persistence using a temporary SQLite database.
 
 ## License
 

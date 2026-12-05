@@ -1,7 +1,7 @@
 name: lvl-timelimit
-version: '1.0-SNAPSHOT'
+version: '${project.version}'
 main: me.najian.lvlTimelimit.LvlTimelimit
-api-version: '1.21'
+api-version: '26.3'
 
 commands:
   timelimit:

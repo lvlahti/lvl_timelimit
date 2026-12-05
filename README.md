@@ -1,67 +1,97 @@
 # lvl-timelimit
 
-A Paper/Spigot plugin that limits each player's playtime in minutes.
+A Minecraft Java server plugin for Paper and Purpur 26.3. Give players a playtime balance, set weekly opening hours, and customize player and command messages. Requires Java 25.
 
-## Features
+## نصب یا ارتقا
 
-- Stores each player's remaining time in `config.yml`
-- Decreases online players' time every 1 minute
-- Automatically kicks players when their remaining time reaches `0` or below
-- Admin commands for `set`, `add`, and `remove` (single player or all players)
-- Player command to check remaining time (`/timelimit left`)
+1. سرور را متوقف کنید. در صورت ارتقا یک کپی از پوشهٔ `plugins/lvl-timelimit/` بگیرید.
+2. فایل `lvl-timelimit-1.1.0.jar` را از [GitHub Releases](https://github.com/lvlahti/lvl_timelimit/releases/tag/v1.1.0) در `plugins/` بگذارید. هنگام ارتقا JAR نسخهٔ قبلی را جایگزین کنید تا فقط یک نسخه از پلاگین نصب باشد.
+3. سرور را روشن کنید. در اولین اجرا، پلاگین فایل‌های زیر را در `plugins/lvl-timelimit/` می‌سازد.
 
-## Requirements
+| فایل | کاربرد |
+| --- | --- |
+| `config.yml` | سهمیهٔ اولیه و زمان هشدارها، به دقیقه |
+| `schedule.yml` | روزها، ساعت‌ها و منطقهٔ زمانی سرور |
+| `messages.yml` | همهٔ پیام‌های بازیکنان و پاسخ‌های دستورها، از جمله پیام ورود، هشدار، راهنما و دلیل قطع اتصال |
+| `playtime.db` | ماندهٔ سهمیه‌ها در SQLite |
 
-- Java 21
-- Paper/Spigot API 1.21.x
-- Maven (for build)
+با `/timelimit reload` سه فایل YAML دوباره خوانده می‌شوند. اگر فایل جدید خطا داشته باشد، تنظیمات سالم قبلی همچنان اعمال می‌شود. اگر در اولین راه‌اندازی تنظیمات یا داده‌ها خوانده نشوند، ورود تا اصلاح فایل‌ها و اجرای دستور از کنسول بسته می‌ماند.
 
-## Build
+## سهمیهٔ بازی
 
-```bash
-mvn clean package
+هر بازیکن جدید به‌صورت پیش‌فرض ۵ دقیقه زمان می‌گیرد. فقط زمان آنلاین از سهمیه کم می‌شود، حتی اگر یک نشست کمتر از یک دقیقه طول بکشد. سهمیه روی قطع اتصال، تغییر نام با UUID یکسان و راه‌اندازی مجدد عادی سرور حفظ می‌شود. این یک سهمیهٔ تجمعی است و با شروع روز یا باز شدن سرور دوباره شارژ نمی‌شود.
+
+| دستور | کاربرد |
+| --- | --- |
+| `/timelimit left` | نمایش دقیقه و ثانیهٔ باقی‌ماندهٔ خود بازیکن |
+| `/timelimit schedule` | نمایش برنامهٔ هفتگی در منطقهٔ زمانی تنظیم‌شده |
+| `/timelimit left Alex` | دیدن سهمیهٔ یک بازیکن |
+| `/timelimit set Alex 90` | تنظیم مانده روی ۹۰ دقیقه |
+| `/timelimit add Alex 15` | افزودن ۱۵ دقیقه به مانده |
+| `/timelimit remove Alex 10` | کم کردن ۱۰ دقیقه، تا حد صفر |
+| `/timelimit reset Alex` | بازگرداندن مانده به مقدار فعلی `default-time` |
+| `/timelimit reset all` | بازگرداندن سهمیهٔ همهٔ بازیکنان ثبت‌شده |
+| `/timelimit reload` | اعمال تنظیمات و متن‌های ویرایش‌شده |
+| `/timelimit help` | راهنمای دستورها |
+| `/timelimit check-update` | بررسی نسخهٔ جدید در GitHub |
+
+پلاگین هنگام روشن شدن سرور هم نسخهٔ جدید را بررسی می‌کند و نتیجه را در کنسول می‌نویسد. برای خاموش کردن بررسی هنگام راه‌اندازی، در `config.yml` مقدار `check-updates: false` را بگذارید. نصب نسخهٔ جدید دستی است.
+
+مشاهدهٔ زمان خود، برنامه و راهنمای عمومی برای همه آزاد است. مشاهدهٔ زمان دیگران و دستورهای مدیریتی به `lvl.timelimit.admin` نیاز دارند. کنسول و OP به‌طور پیش‌فرض این دسترسی را دارند. محدودیت ورود برای OP هم اعمال می‌شود و کنسول همیشه می‌تواند سهمیه بدهد یا زمان‌بندی را تغییر دهد.
+
+در دستورهای `set`، `add`، `remove` و `reset` می‌توانید به‌جای نام، UUID یا `all` بدهید. `all` بازیکنان آنلاین، آفلاین و نام‌هایی را که از قبل برایشان سهمیه ثبت کرده‌اید شامل می‌شود. برای کسی که هنوز وارد نشده هم می‌توانید زمان رزرو کنید. رزرو با اولین ورود آن نام به UUID او وصل می‌شود. اگر دو حساب آفلاین نام یکسانی داشته باشند، از UUID استفاده کنید. سهمیهٔ صفر مانع ورود است و صفر کردن سهمیهٔ بازیکن آنلاین اتصال او را قطع می‌کند.
+
+## ساعت‌های باز بودن سرور
+
+زمان‌بندی در نصب تازه خاموش است. برای نمونه، این `schedule.yml` پنجشنبه‌شب و دو بازه در روز جمعه را باز می‌کند.
+
+```yaml
+enabled: true
+timezone: "Asia/Tehran"
+days:
+  THURSDAY: ["22:00-02:00"]
+  FRIDAY: ["10:00-13:00", "17:00-22:00"]
 ```
 
-The output JAR is generated in the `target/` directory.
+- پنجشنبه ساعت ۲۲ سرور باز می‌شود و جمعه ساعت ۰۲ بسته می‌شود. جمعه ساعت ۱۰ دوباره باز می‌شود. شروع بازه شامل و پایان آن خارج از بازه است.
+- روز حذف‌شده یا با فهرست خالی بسته است، مگر بخشی که بازهٔ شب قبل به آن کشیده شده باشد. برای باز بودن کل یک روز از `["00:00-24:00"]` استفاده کنید.
+- نام روزها از `MONDAY` تا `SUNDAY` است. ساعت‌ها در قالب ۲۴ساعته و طبق منطقهٔ زمانی IANA انتخاب‌شده تفسیر می‌شوند. فایل تولیدشده هر هفت روز را دارد.
+- هنگام بسته شدن، ورود جدید رد می‌شود و بازیکنان آنلاین با پیام قابل تنظیم خارج می‌شوند. این بررسی در سرور با ۲۰ TPS حدود هر ثانیه انجام می‌شود. در نوبت باز بعدی هر بازیکن با ماندهٔ سهمیهٔ خودش برمی‌گردد.
 
-## Installation
+## متن‌ها و هشدارها
 
-1. Put the built JAR file in your server `plugins/` folder.
-2. Restart the server.
-3. The file `plugins/lvl-timelimit/config.yml` will be generated.
+در `config.yml` مشخص کنید چه زمانی هشدار ارسال شود. برای خاموش کردن هشدارها یک فهرست خالی بدهید.
 
-## Configuration (`config.yml`)
-
-```yml
+```yaml
 default-time: 5
-players: {}
+warning-minutes: [60, 30, 10, 5, 2, 1]
 ```
 
-- `default-time`: Initial time for new players (in minutes)
-- `players`: Per-player remaining time storage
+در `messages.yml` مثلاً می‌توانید این دو سطر را تغییر دهید.
 
-## Commands
+```yaml
+warning: "&e{player}، از وقت شما فقط &c{minutes} &eدقیقه باقی مانده."
+closed: "&cسرور الان بسته است. ساعت‌های ورود به وقت {timezone} هستند."
+```
 
-- `/timelimit help`
-- `/timelimit left`
-- `/timelimit set <player|all> <min>`
-- `/timelimit add <player|all> <min>`
-- `/timelimit remove <player|all> <min>`
+قالب‌ها کد رنگ و قالب‌بندی ماینکرفت مثل `&a`، `&c` و `&l` را می‌پذیرند. جای‌نگهدارهای هر پیام در فایل نمونه مشخص‌اند. اگر به‌دلیل افت TPS چند آستانه هم‌زمان رد شوند، فقط نزدیک‌ترین هشدار به پایان زمان فرستاده می‌شود.
 
-## Permission
+## ذخیره‌سازی و انتقال از نسخهٔ قبلی
 
-- `lvl.timelimit.admin` (default: OP)
+در اولین راه‌اندازی، پلاگین زمان‌های بخش قدیمی `players` در `config.yml` را طی یک تراکنش به SQLite منتقل می‌کند. فایل قبلی حفظ می‌شود. مقادیر منفی به صفر تبدیل می‌شوند. برای دو نامی که فقط در بزرگی و کوچکی حروف فرق دارند، مقدار کمتر انتخاب می‌شود. پس از انتقال، تغییر سهمیه با دستورهای مدیریتی انجام می‌شود. برای پشتیبان کامل، پوشهٔ پلاگین را وقتی سرور متوقف است کپی کنید.
 
-## Recommended GitHub Files
+پلاگین مانده را بر اساس زمان واقعی نشست حساب می‌کند. فقط حساب‌های تغییرکرده در یک نخ ذخیره‌سازی نوشته می‌شوند. هر ۳۰۰ تیک یک ذخیرهٔ دوره‌ای انجام می‌شود و ورود، خروج و ویرایش سهمیه هم درخواست ذخیره می‌دهند. در توقف عادی آخرین تغییرات کامل ذخیره می‌شود. در قطع برق یا پایان اجباری فرایند ممکن است زمان بعد از آخرین ذخیرهٔ موفق برگردد.
 
-To keep the repository maintainable, include:
+## Build and test
 
-- A complete `README.md` (setup, configuration, commands)
-- `CHANGELOG.md` for version history
-- `CONTRIBUTING.md` for contributor guidance
-- Issue and pull request templates under `.github/`
-- Versioned GitHub Releases (instead of only `SNAPSHOT` builds)
+With JDK 25 and Maven 3.9 installed, run the following in the repository root.
+
+```sh
+mvn clean verify
+```
+
+The installable plugin is `target/lvl-timelimit-1.1.0.jar`. SQLite is supplied by the server. The test suite covers accounting, schedule boundaries, customizable messages, migration and persistence using a temporary SQLite database.
 
 ## License
 
-This project is licensed under the terms of the LICENSE file.
+[MIT](LICENSE).

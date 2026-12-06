@@ -15,7 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
-record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedule, Messages messages, Refill refill) {
+record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedule, Messages messages, Refill refill,
+                AccessPolicy access) {
     long grant() { return refill.mode() == Refill.Mode.MANUAL ? defaultBalance : refill.balance(); }
 
     static Settings read(YamlConfiguration config, YamlConfiguration schedule, Messages messages) {
@@ -43,7 +44,7 @@ record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedul
         }
         return new Settings(defaultBalance, List.copyOf(thresholds),
                 new WeeklySchedule(schedule.getBoolean("enabled"), zone, windows(days),
-                        windows(schedule.getConfigurationSection("exceptions"))), messages, refill);
+                        windows(schedule.getConfigurationSection("exceptions"))), messages, refill, AccessPolicy.read(config));
     }
 
     private static Map<String, List<String>> windows(ConfigurationSection days) {

@@ -1,6 +1,9 @@
 # سهمیه اولیه و مقدار reset، به دقیقه
 default-time: 5
 check-updates: true
+unlimited-for-all: false
+exempt-players: []
+unlimited-players: []
 
 # manual / daily / weekly. The clock uses schedule.yml's timezone.
 refill:

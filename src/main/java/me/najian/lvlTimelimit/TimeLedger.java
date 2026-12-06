@@ -18,15 +18,33 @@ final class TimeLedger {
     private final Map<String, Account> accounts = new HashMap<>();
     private final Map<String, Set<String>> byName = new HashMap<>();
     private final Map<String, Long> sessions = new HashMap<>();
+    private final Set<String> paused = new HashSet<>();
     private Map<String, Account> dirty = new HashMap<>();
     private Period period;
     record Period(String policy, long day) {}
 
     record Account(String id, String name, long balance) {}
+    record Identity(String id, String name) {}
     record Join(boolean first, long balance) {}
     record Step(long before, long after) {}
     record Edit(String id, long balance, int count) {}
     enum Action { SET, ADD, REMOVE, RESET }
+    enum Group {
+        ALL, ONLINE, OFFLINE;
+
+        static Group parse(String target) {
+            return switch (normalized(target)) {
+                case "all" -> ALL;
+                case "online" -> ONLINE;
+                case "offline" -> OFFLINE;
+                default -> null;
+            };
+        }
+
+        boolean includes(boolean online) {
+            return this == ALL || online == (this == ONLINE);
+        }
+    }
     static final class InvalidTarget extends IllegalArgumentException {}
     static final class AmbiguousName extends IllegalArgumentException {}
 
@@ -67,7 +85,7 @@ final class TimeLedger {
 
     private long remaining(Account account, long now) {
         Long since = sessions.get(account.id);
-        if (since == null) return account.balance;
+        if (since == null || paused.contains(account.id)) return account.balance;
         return Math.max(0, account.balance - Math.max(0, now - since));
     }
 
@@ -108,7 +126,17 @@ final class TimeLedger {
 
     synchronized void quit(UUID uuid, long now) {
         tick(uuid, now);
-        sessions.remove(uuid.toString());
+        String id = uuid.toString();
+        sessions.remove(id);
+        paused.remove(id);
+    }
+
+    synchronized void pause(UUID uuid, boolean unlimited, long now) {
+        String id = uuid.toString();
+        if (paused.contains(id) == unlimited || !sessions.containsKey(id)) return;
+        tick(uuid, now);
+        if (unlimited) paused.add(id);
+        else paused.remove(id);
     }
 
     private String targetId(String target) {
@@ -130,6 +158,32 @@ final class TimeLedger {
     synchronized Long lookup(String target, long now) {
         Account account = accounts.get(targetId(target));
         return account == null ? null : remaining(account, now);
+    }
+
+    synchronized Identity identity(String target) {
+        String id = targetId(target);
+        Account account = accounts.get(id);
+        return new Identity(id.startsWith("name:") ? normalized(target) : id,
+                account == null ? target : account.name);
+    }
+
+    private Collection<Account> groupAccounts(Group group, Collection<Identity> known, long defaultBalance) {
+        Map<String, Account> selected = new HashMap<>();
+        for (Account account : accounts.values()) {
+            if (group.includes(sessions.containsKey(account.id))) selected.put(account.id, account);
+        }
+        for (Identity player : known) {
+            String key = accounts.containsKey(player.id) || !accounts.containsKey(pending(player.name))
+                    ? player.id : pending(player.name);
+            selected.putIfAbsent(key, accounts.getOrDefault(key, new Account(key, player.name, defaultBalance)));
+        }
+        return selected.values();
+    }
+
+    synchronized List<Identity> groupIdentities(Group group, Collection<Identity> known) {
+        return groupAccounts(group, known, 0).stream()
+                .map(account -> new Identity(account.id.startsWith("name:") ? normalized(account.name) : account.id,
+                        account.name)).toList();
     }
 
     synchronized Period period() { return period; }
@@ -162,11 +216,16 @@ final class TimeLedger {
     }
 
     synchronized Edit edit(Action action, String target, long amount, long defaultBalance, long now) {
+        return edit(action, target, amount, defaultBalance, now, List.of());
+    }
+
+    synchronized Edit edit(Action action, String target, long amount, long defaultBalance, long now,
+                           Collection<Identity> known) {
         if (amount < 0 || defaultBalance < 0) throw new IllegalArgumentException("negative balance");
-        boolean all = target.equalsIgnoreCase("all");
+        Group group = Group.parse(target);
         Collection<Account> targets;
-        if (all) {
-            targets = accounts.values();
+        if (group != null) {
+            targets = groupAccounts(group, known, defaultBalance);
         } else {
             String id = targetId(target);
             targets = List.of(accounts.getOrDefault(id, new Account(id, target, defaultBalance)));
@@ -181,7 +240,7 @@ final class TimeLedger {
             put(account);
             sessions.computeIfPresent(account.id, (id, previous) -> now);
         }
-        if (all) return new Edit(null, 0, updates.size());
+        if (group != null) return new Edit(null, 0, updates.size());
         Account single = updates.getFirst();
         return new Edit(single.id, single.balance, 1);
     }

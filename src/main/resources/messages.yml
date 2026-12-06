@@ -2,6 +2,8 @@
 # متن داخل { } را نگه دارید تا مقدار واقعی جایگزین شود.
 join-grant: "&aسهمیهٔ اولیهٔ شما {minutes} دقیقه و {seconds} ثانیه است."
 left: "&aزمان باقی‌ماندهٔ {player} برابر {minutes} دقیقه و {seconds} ثانیه است."
+unlimited-time: "&aزمان بازی {player} نامحدود است."
+access-updated: "&aدسترسی زمانی {target} به‌روز شد."
 balance-updated: "&aسهمیهٔ شما به {minutes} دقیقه و {seconds} ثانیه تغییر کرد."
 warning: "&eفقط {minutes} دقیقه از زمان بازی شما باقی مانده!"
 exhausted: "&cزمان بازی شما تمام شد."
@@ -29,6 +31,10 @@ help-admin: |-
   &e/timelimit add <player|uuid|all> <minutes>
   &e/timelimit remove <player|uuid|all> <minutes>
   &e/timelimit reset <player|uuid|all>
+  &e/timelimit unlimited <player|uuid|all>
+  &e/timelimit limited <player|uuid|all>
+  &e/timelimit exempt <username>
+  &e/timelimit unexempt <username>
   &e/timelimit reload
   &e/timelimit check-update
 update-busy: "بررسی نسخه در حال انجام است."

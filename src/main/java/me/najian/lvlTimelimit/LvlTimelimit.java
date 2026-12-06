@@ -38,6 +38,8 @@ import java.util.logging.Level;
 public final class LvlTimelimit extends JavaPlugin implements Listener {
     private static final String ADMIN = "lvl.timelimit.admin";
     private static final List<String> EDIT_COMMANDS = List.of("set", "add", "remove", "reset");
+    private static final List<String> ACCESS_COMMANDS = List.of("exempt", "unexempt", "unlimited", "limited");
+    private static final long UNLIMITED = -1;
     private volatile Settings settings; // Published to async pre-login only after a complete, valid load.
     private Settings.Messages fallback;
     private YamlConfiguration messageDefaults;
@@ -110,7 +112,28 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private static long now() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()); }
 
     public Long finderRemainingMillis(UUID player, String name) {
-        return settings == null ? null : ledger.recorded(player, name, now());
+        var current = settings;
+        if (current == null) return null;
+        if (current.access().unlimited(player, name)) return UNLIMITED;
+        return ledger.recorded(player, name, now());
+    }
+
+    private Long balanceFor(String target, Settings current) {
+        if (current.access().isUnlimited(resolveIdentity(target))) return UNLIMITED;
+        return ledger.lookup(target, now());
+    }
+
+    private TimeLedger.Identity resolveIdentity(String target) {
+        var player = ledger.identity(target);
+        if (!player.id().equalsIgnoreCase(player.name())) return player;
+        UUID id;
+        try {
+            id = UUID.fromString(player.id());
+        } catch (IllegalArgumentException notUuid) {
+            return player;
+        }
+        String knownName = Bukkit.getOfflinePlayer(id).getName();
+        return knownName == null ? player : new TimeLedger.Identity(player.id(), knownName);
     }
 
     /** Called on the server thread by the authenticated Finder Bridge. */
@@ -126,9 +149,14 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
                     String target = request.get("target").getAsString();
                     String action = request.get("operation").getAsString();
                     if (action.equals("left")) {
-                        Long balance = ledger.lookup(target, now());
+                        if (TimeLedger.Group.parse(target) != null) {
+                            throw new IllegalArgumentException("Select one player to view a balance.");
+                        }
+                        Long balance = balanceFor(target, settings);
                         if (balance == null) throw new IllegalArgumentException("Player has no recorded balance.");
                         result.addProperty("remainingMillis", balance);
+                    } else if (ACCESS_COMMANDS.contains(action)) {
+                        editAccess(action, target, result);
                     } else {
                         if (!EDIT_COMMANDS.contains(action)) throw new IllegalArgumentException("Unknown balance operation.");
                         String[] args = action.equals("reset") ? new String[]{action, target}
@@ -143,6 +171,55 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             result.addProperty("error", e.getMessage() == null ? "TimeLimit operation failed." : e.getMessage());
         }
         return result.toString();
+    }
+
+    private void editAccess(String action, String target, JsonObject result) throws IOException, InvalidConfigurationException {
+        var config = yaml("config.yml");
+        boolean exempt = action.equals("exempt") || action.equals("unexempt");
+        boolean enabled = action.equals("exempt") || action.equals("unlimited");
+        var changes = new JsonObject();
+        var group = TimeLedger.Group.parse(target);
+        if (!exempt && group == TimeLedger.Group.ALL) {
+            changes.addProperty("unlimited-for-all", enabled);
+        } else {
+            String key = exempt ? "exempt-players" : "unlimited-players";
+            var entries = new java.util.LinkedHashSet<String>();
+            for (String existing : config.getStringList(key)) entries.add(AccessPolicy.target(existing, !exempt));
+            if (exempt) {
+                String name = AccessPolicy.target(target, false);
+                if (enabled) entries.add(name);
+                else entries.remove(name);
+            } else {
+                var players = group == null ? List.of(resolveIdentity(target))
+                        : ledger.groupIdentities(group, knownPlayers(group));
+                for (var player : players) {
+                    if (enabled) entries.add(player.id());
+                    else {
+                        entries.remove(player.id());
+                        entries.remove(TimeLedger.normalized(player.name()));
+                    }
+                }
+                if (!enabled && group == null) entries.remove(TimeLedger.normalized(target));
+            }
+            changes.add(key, new Gson().toJsonTree(entries));
+        }
+        var request = new JsonObject();
+        request.addProperty("action", "timelimit-save");
+        request.addProperty("file", "config.yml");
+        var original = Files.readString(getDataFolder().toPath().resolve("config.yml"));
+        request.addProperty("revision", UUID.nameUUIDFromBytes(original.getBytes(StandardCharsets.UTF_8)).toString());
+        request.add("fields", changes);
+        editFile(request, result);
+    }
+
+    private static List<TimeLedger.Identity> knownPlayers(TimeLedger.Group group) {
+        if (group == null) return List.of();
+        java.util.Collection<? extends org.bukkit.OfflinePlayer> players = group == TimeLedger.Group.ONLINE
+                ? Bukkit.getOnlinePlayers() : java.util.Arrays.asList(Bukkit.getOfflinePlayers());
+        return players.stream().filter(player -> group.includes(player.isOnline())).map(player -> {
+            String id = player.getUniqueId().toString();
+            return new TimeLedger.Identity(id, Objects.requireNonNullElse(player.getName(), id));
+        }).toList();
     }
 
     private void editFile(JsonObject request, JsonObject result) throws IOException, InvalidConfigurationException {
@@ -202,6 +279,9 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             case "config.yml" -> {
                 fields.put("default-time", source.getLong("default-time", 5));
                 fields.put("check-updates", source.getBoolean("check-updates", true));
+                fields.put("unlimited-for-all", source.getBoolean("unlimited-for-all", false));
+                fields.put("exempt-players", source.getStringList("exempt-players"));
+                fields.put("unlimited-players", source.getStringList("unlimited-players"));
                 fields.put("warning-minutes", source.get("warning-minutes", List.of(60, 30, 10, 5, 2, 1)));
                 fields.put("refill.mode", source.getString("refill.mode", "manual"));
                 fields.put("refill.day", source.getString("refill.day", "MONDAY"));
@@ -243,9 +323,20 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             } else if (expected instanceof Number && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
                 source.set(key, value.getAsBigDecimal().longValueExact());
             } else if (expected instanceof List<?> && value.isJsonArray()) {
-                var minutes = new ArrayList<Long>();
-                for (var item : value.getAsJsonArray()) minutes.add(item.getAsBigDecimal().longValueExact());
-                source.set(key, minutes);
+                if (key.equals("warning-minutes")) {
+                    var minutes = new ArrayList<Long>();
+                    for (var item : value.getAsJsonArray()) minutes.add(item.getAsBigDecimal().longValueExact());
+                    source.set(key, minutes);
+                } else {
+                    var names = new ArrayList<String>();
+                    for (var item : value.getAsJsonArray()) {
+                        if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
+                            throw new IllegalArgumentException("Player entries must be text.");
+                        }
+                        names.add(AccessPolicy.target(item.getAsString(), key.equals("unlimited-players")));
+                    }
+                    source.set(key, names);
+                }
             } else if (expected instanceof java.util.Map<?, ?> && value.isJsonObject()) {
                 var section = source.createSection(key);
                 for (var day : value.getAsJsonObject().entrySet()) {
@@ -300,9 +391,10 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         var denied = AsyncPlayerPreLoginEvent.Result.KICK_OTHER;
         if (current == null) {
             event.disallow(denied, fallback.message("unavailable"));
-        } else if (!current.schedule().isOpen(instant)) {
+        } else if (!current.access().exempt(event.getName()) && !current.schedule().isOpen(instant)) {
             event.disallow(denied, accessMessage(current, "closed", instant));
-        } else if (ledger.admission(event.getUniqueId(), event.getName(), current.grant(), now()) == 0
+        } else if (!current.access().unlimited(event.getUniqueId(), event.getName())
+                && ledger.admission(event.getUniqueId(), event.getName(), current.grant(), now()) == 0
                 && !(ledger.refillDue(current.refill(), instant) && current.refill().balance() > 0)) {
             event.disallow(denied, accessMessage(current, "no-time", instant));
         }
@@ -317,13 +409,17 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             return;
         }
         Instant instant = Instant.now();
-        if (!current.schedule().isOpen(instant)) {
+        if (!current.access().exempt(player.getName()) && !current.schedule().isOpen(instant)) {
             player.kick(accessMessage(current, "closed", instant));
             return;
         }
         ledger.applyRefill(current.refill(), instant, now());
-        var joined = ledger.join(player.getUniqueId(), player.getName(), current.grant(), now());
-        if (joined.balance() == 0) player.kick(accessMessage(current, "no-time", instant));
+        long joinedAt = now();
+        var joined = ledger.join(player.getUniqueId(), player.getName(), current.grant(), joinedAt);
+        boolean unlimited = current.access().unlimited(player.getUniqueId(), player.getName());
+        ledger.pause(player.getUniqueId(), unlimited, joinedAt);
+        if (unlimited) player.sendMessage(current.messages().message("unlimited-time", "player", player.getName()));
+        else if (joined.balance() == 0) player.kick(accessMessage(current, "no-time", instant));
         else if (joined.first()) player.sendMessage(current.messages().balance("join-grant", player.getName(), joined.balance()));
         store.checkpoint(ledger);
     }
@@ -347,10 +443,12 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         var players = Bukkit.getOnlinePlayers();
         var closedMessage = open || players.isEmpty() ? null : accessMessage(current, "closed", instant);
         for (Player player : players) {
+            boolean unlimited = current.access().unlimited(player.getUniqueId(), player.getName());
+            ledger.pause(player.getUniqueId(), unlimited, now);
             var step = ledger.tick(player.getUniqueId(), now);
-            if (!open) {
+            if (!open && !current.access().exempt(player.getName())) {
                 player.kick(closedMessage);
-            } else if (step != null) {
+            } else if (!unlimited && step != null) {
                 if (step.after() == 0) player.kick(accessMessage(current, "exhausted", instant));
                 else {
                     long warning = current.warning(step);
@@ -398,13 +496,20 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             } else if (action.equals("left") && args.length == 1) {
                 if (sender instanceof Player player) {
                     long balance = ledger.admission(player.getUniqueId(), player.getName(), current.grant(), now());
-                    sender.sendMessage(msg.balance("left", player.getName(), balance));
+                    sender.sendMessage(current.access().unlimited(player.getUniqueId(), player.getName())
+                            ? msg.message("unlimited-time", "player", player.getName())
+                            : msg.balance("left", player.getName(), balance));
                 } else sender.sendMessage(msg.message("console-target"));
             } else if (!admin) {
                 sender.sendMessage(msg.message("no-permission"));
             } else if (action.equals("left") && args.length == 2) {
-                Long balance = ledger.lookup(args[1], now());
-                sender.sendMessage(balance == null ? msg.message("not-found", "player", args[1]) : msg.balance("left", args[1], balance));
+                Long balance = balanceFor(args[1], current);
+                if (balance == null) sender.sendMessage(msg.message("not-found", "player", args[1]));
+                else if (balance == UNLIMITED) sender.sendMessage(msg.message("unlimited-time", "player", args[1]));
+                else sender.sendMessage(msg.balance("left", args[1], balance));
+            } else if (ACCESS_COMMANDS.contains(action) && args.length == 2) {
+                editAccess(action, args[1], new JsonObject());
+                sender.sendMessage(msg.message("access-updated", "target", args[1]));
             } else if (EDIT_COMMANDS.contains(action) && args.length == (action.equals("reset") ? 2 : 3)) {
                 edit(sender, current, action, args);
             } else {
@@ -414,6 +519,8 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             sender.sendMessage(msg.message("ambiguous-target"));
         } catch (TimeLedger.InvalidTarget e) {
             sender.sendMessage(msg.message("invalid-target"));
+        } catch (IOException | InvalidConfigurationException e) {
+            sender.sendMessage(msg.message("reload-failed", "error", e.getMessage()));
         } catch (ArithmeticException | IllegalArgumentException e) {
             sender.sendMessage(msg.message("invalid-amount"));
         }
@@ -423,10 +530,14 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private void edit(CommandSender sender, Settings current, String action, String[] args) {
         var msg = current.messages();
         long amount = args.length == 3 ? TimeLedger.minutes(Long.parseLong(args[2])) : 0;
-        var result = ledger.edit(TimeLedger.Action.valueOf(action.toUpperCase(Locale.ROOT)), args[1], amount, current.grant(), now());
+        var group = TimeLedger.Group.parse(args[1]);
+        var result = ledger.edit(TimeLedger.Action.valueOf(action.toUpperCase(Locale.ROOT)), args[1], amount,
+                current.grant(), now(), knownPlayers(group));
         store.checkpoint(ledger);
         for (Player player : Bukkit.getOnlinePlayers()) {
+            if (group == TimeLedger.Group.OFFLINE) break;
             if (result.id() != null && !result.id().equals(player.getUniqueId().toString())) continue;
+            if (current.access().unlimited(player.getUniqueId(), player.getName())) continue;
             long balance = ledger.admission(player.getUniqueId(), player.getName(), current.grant(), now());
             if (balance == 0) player.kick(accessMessage(current, "exhausted", Instant.now()));
             else player.sendMessage(msg.balance("balance-updated", player.getName(), balance));
@@ -460,13 +571,16 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             offers.addAll(List.of("help", "left", "schedule"));
             if (admin) {
                 offers.addAll(EDIT_COMMANDS);
+                offers.addAll(ACCESS_COMMANDS);
                 offers.add("reload");
                 offers.add("check-update");
             }
         } else if (args.length == 2 && admin) {
             String action = args[0].toLowerCase(Locale.ROOT);
-            if (!EDIT_COMMANDS.contains(action) && !action.equals("left")) return List.of();
-            if (!action.equals("left")) offers.add("all");
+            if (!EDIT_COMMANDS.contains(action) && !ACCESS_COMMANDS.contains(action) && !action.equals("left")) return List.of();
+            if (EDIT_COMMANDS.contains(action) || action.equals("unlimited") || action.equals("limited")) {
+                offers.addAll(List.of("all", "online", "offline"));
+            }
             for (Player player : Bukkit.getOnlinePlayers()) offers.add(player.getName());
         }
         String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);

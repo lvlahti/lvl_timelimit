@@ -46,7 +46,7 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
     private TimeLedger ledger;
     private BalanceStore store;
     private UpdateCheck updates;
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd EEEE HH:mm z", Locale.forLanguageTag("fa"));
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd EEEE HH:mm z", Locale.ENGLISH);
 
     @Override public void onEnable() {
         try (var reader = new InputStreamReader(Objects.requireNonNull(getResource("messages.yml")), StandardCharsets.UTF_8)) {
@@ -64,6 +64,7 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         }
         Bukkit.getPluginManager().registerEvents(this, this);
         try {
+            migrateDefaultMessages();
             configure();
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Login paused. Fix the configuration or database, then run /timelimit reload.", e);
@@ -80,6 +81,32 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.load(new File(getDataFolder(), name));
         return yaml;
+    }
+
+    private void migrateDefaultMessages() throws IOException, InvalidConfigurationException {
+        var directory = getDataFolder().toPath();
+        var backup = directory.resolve("messages-before-english.yml.bak");
+        if (Files.exists(backup)) return;
+        var previous = new YamlConfiguration();
+        try (var reader = new InputStreamReader(Objects.requireNonNull(getResource("messages-legacy-fa.yml")), StandardCharsets.UTF_8)) {
+            previous.load(reader);
+        }
+        var current = yaml("messages.yml");
+        if (!Settings.Messages.replaceLegacyDefaults(current, previous, messageDefaults)) return;
+        var path = directory.resolve("messages.yml");
+        var temporary = Files.createTempFile(directory, "messages-", ".tmp");
+        try {
+            current.save(temporary.toFile());
+            Files.copy(path, backup);
+            try {
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException failed) {
+                Files.deleteIfExists(backup);
+                throw failed;
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     private void configure() throws IOException, InvalidConfigurationException, SQLException, ClassNotFoundException {

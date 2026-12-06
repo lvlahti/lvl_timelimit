@@ -90,6 +90,19 @@ record Settings(long defaultBalance, List<Long> warnings, WeeklySchedule schedul
     }
 
     record Messages(Map<String, String> values) {
+        static boolean replaceLegacyDefaults(YamlConfiguration current, YamlConfiguration previous,
+                                             YamlConfiguration english) {
+            boolean changed = false;
+            for (String key : previous.getKeys(true)) {
+                if (previous.get(key) instanceof String original && original.equals(current.get(key))
+                        && english.get(key) instanceof String translation && !original.equals(translation)) {
+                    current.set(key, translation);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         static Messages read(YamlConfiguration defaults, YamlConfiguration custom) {
             Map<String, String> values = new HashMap<>();
             for (String key : defaults.getKeys(true)) {

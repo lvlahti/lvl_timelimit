@@ -1,59 +1,59 @@
-# پیام‌های بازیکن و پاسخ دستورها. کدهای رنگ ماینکرفت مثل &a و &c پشتیبانی می‌شوند.
-# متن داخل { } را نگه دارید تا مقدار واقعی جایگزین شود.
-join-grant: "&aسهمیهٔ اولیهٔ شما {minutes} دقیقه و {seconds} ثانیه است."
-left: "&aزمان باقی‌ماندهٔ {player} برابر {minutes} دقیقه و {seconds} ثانیه است."
-unlimited-time: "&aزمان بازی {player} نامحدود است."
-access-updated: "&aدسترسی زمانی {target} به‌روز شد."
-balance-updated: "&aسهمیهٔ شما به {minutes} دقیقه و {seconds} ثانیه تغییر کرد."
-warning: "&eفقط {minutes} دقیقه از زمان بازی شما باقی مانده!"
-exhausted: "&cزمان بازی شما تمام شد."
-no-time: "&cزمان بازی شما تمام شده است. برای دریافت زمان با مدیر سرور تماس بگیرید."
-closed: "&cسرور در این ساعت بسته است. منطقهٔ زمانی سرور {timezone} است."
-next-opening: "&eورود بعدی: {time}"
-next-refill: "&eشارژ بعدی سهمیه: {time}"
-unavailable: "&cتنظیمات محدودیت زمان در دسترس نیست. با مدیر سرور تماس بگیرید."
-edit-one: "&aزمان {player} به {minutes} دقیقه و {seconds} ثانیه رسید."
-edit-all: "&aسهمیهٔ {count} بازیکن به‌روز شد."
-no-permission: "&cبرای این دستور دسترسی ندارید."
-console-target: "&eاز کنسول نام بازیکن را هم وارد کنید. /timelimit left <player>"
-not-found: "&cبرای {player} هنوز سهمیه‌ای ثبت نشده است."
-invalid-target: "&cنام بازیکن یا UUID معتبر وارد کنید."
-ambiguous-target: "&cچند بازیکن با این نام ثبت شده‌اند. از UUID استفاده کنید."
-invalid-amount: "&cزمان را با یک عدد صحیح و غیرمنفی بر حسب دقیقه وارد کنید. مقدار باید در محدودهٔ قابل ذخیره باشد."
-usage: "&eبرای راهنمای دستورها /timelimit help را بزنید."
+# Player messages and command responses. Minecraft color codes such as &a and &c work.
+# Keep placeholders in braces to insert the corresponding values.
+join-grant: "&aYour starting allowance is {minutes} min {seconds} sec."
+left: "&a{player} has {minutes} min {seconds} sec remaining."
+unlimited-time: "&a{player} has unlimited playtime."
+access-updated: "&aUpdated time access for {target}."
+balance-updated: "&aYour allowance is now {minutes} min {seconds} sec."
+warning: "&eOnly {minutes} min of playtime left!"
+exhausted: "&cYour playtime has run out."
+no-time: "&cYour playtime has run out. Contact a server administrator for more time."
+closed: "&cThe server is closed at this time. Server time zone: {timezone}."
+next-opening: "&eNext opening: {time}"
+next-refill: "&eNext allowance refill: {time}"
+unavailable: "&cTimeLimit settings are unavailable. Contact a server administrator."
+edit-one: "&a{player} now has {minutes} min {seconds} sec."
+edit-all: "&aUpdated the allowance of {count} players."
+no-permission: "&cYou do not have permission to use this command."
+console-target: "&eSpecify a player when using the console. /timelimit left <player>"
+not-found: "&cNo allowance has been recorded for {player}."
+invalid-target: "&cEnter a valid player name or UUID."
+ambiguous-target: "&cSeveral players share that name. Use the UUID."
+invalid-amount: "&cEnter a non-negative whole number of minutes within the supported range."
+usage: "&eUse /timelimit help for a list of commands."
 help-player: |-
-  &6راهنمای زمان بازی
-  &e/timelimit left &7— زمان باقی‌مانده
-  &e/timelimit schedule &7— روزها و ساعت‌های باز بودن سرور
+  &6Playtime help
+  &e/timelimit left &7 - Show your remaining playtime
+  &e/timelimit schedule &7 - Show when the server is open
 help-admin: |-
   &e/timelimit left <player|uuid>
-  &e/timelimit set <player|uuid|all> <minutes>
-  &e/timelimit add <player|uuid|all> <minutes>
-  &e/timelimit remove <player|uuid|all> <minutes>
-  &e/timelimit reset <player|uuid|all>
-  &e/timelimit unlimited <player|uuid|all>
-  &e/timelimit limited <player|uuid|all>
+  &e/timelimit set <player|uuid|all|online|offline> <minutes>
+  &e/timelimit add <player|uuid|all|online|offline> <minutes>
+  &e/timelimit remove <player|uuid|all|online|offline> <minutes>
+  &e/timelimit reset <player|uuid|all|online|offline>
+  &e/timelimit unlimited <player|uuid|all|online|offline>
+  &e/timelimit limited <player|uuid|all|online|offline>
   &e/timelimit exempt <username>
   &e/timelimit unexempt <username>
   &e/timelimit reload
   &e/timelimit check-update
-update-busy: "بررسی نسخه در حال انجام است."
-update-failed: "بررسی نسخه در GitHub انجام نشد. دوباره تلاش کنید."
-update-interrupted: "بررسی نسخه متوقف شد."
-update-current: "نسخهٔ جدیدتری پیدا نشد. نسخهٔ نصب‌شده {detail}"
-update-available: "نسخهٔ جدید پلاگین منتشر شده است. {detail}"
-reloaded: "&aتنظیمات، ساعت‌های ورود و پیام‌ها دوباره خوانده شدند."
-reload-failed: "&cتنظیمات جدید اعمال نشد. دلیل: {error}"
-schedule-disabled: "&aورود در تمام روزها و ساعت‌ها آزاد است."
-schedule-open: "&aسرور اکنون باز است. برنامه به وقت {timezone}"
-schedule-closed: "&cسرور اکنون بسته است. برنامه به وقت {timezone}"
-schedule-day: "&e{day} &7— &f{windows}"
-day-closed: "تعطیل"
+update-busy: "An update check is already running."
+update-failed: "Could not check GitHub for updates. Try again."
+update-interrupted: "The update check was interrupted."
+update-current: "No newer version found. Installed version: {detail}"
+update-available: "A new plugin version is available. {detail}"
+reloaded: "&aReloaded settings, opening hours, and messages."
+reload-failed: "&cSettings were not applied. Reason: {error}"
+schedule-disabled: "&aThe server is open every day at all hours."
+schedule-open: "&aThe server is open now. Schedule time zone: {timezone}"
+schedule-closed: "&cThe server is closed now. Schedule time zone: {timezone}"
+schedule-day: "&e{day} &7 - &f{windows}"
+day-closed: "Closed"
 weekdays:
-  MONDAY: "دوشنبه"
-  TUESDAY: "سه‌شنبه"
-  WEDNESDAY: "چهارشنبه"
-  THURSDAY: "پنجشنبه"
-  FRIDAY: "جمعه"
-  SATURDAY: "شنبه"
-  SUNDAY: "یکشنبه"
+  MONDAY: "Monday"
+  TUESDAY: "Tuesday"
+  WEDNESDAY: "Wednesday"
+  THURSDAY: "Thursday"
+  FRIDAY: "Friday"
+  SATURDAY: "Saturday"
+  SUNDAY: "Sunday"

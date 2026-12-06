@@ -5,7 +5,7 @@ api-version: '26.3'
 
 commands:
   timelimit:
-    description: محدودیت زمان بازی
+    description: Manage player playtime
 
 permissions:
   lvl.timelimit.admin:

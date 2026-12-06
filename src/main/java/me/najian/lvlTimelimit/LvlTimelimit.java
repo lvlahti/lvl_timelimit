@@ -2,6 +2,7 @@ package me.najian.lvlTimelimit;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.Gson;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -157,7 +158,8 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
             if (!revision.equals(request.get("revision").getAsString())) {
                 throw new IllegalArgumentException("Settings changed on the server. Reload the file before saving.");
             }
-            String edited = request.get("content").getAsString();
+            String edited = request.has("fields") ? applyFields(file, original, request.getAsJsonObject("fields"))
+                    : request.get("content").getAsString();
             if (edited.getBytes(StandardCharsets.UTF_8).length > 32768) throw new IllegalArgumentException("Settings exceed 32 KiB.");
             var replacement = new YamlConfiguration();
             replacement.loadFromString(edited);
@@ -180,6 +182,7 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         } else {
             result.addProperty("revision", revision);
             result.addProperty("content", editableSource(file, original));
+            result.add("fields", new Gson().toJsonTree(formFields(file)));
         }
         Instant instant = Instant.now();
         var current = settings;
@@ -190,6 +193,73 @@ public final class LvlTimelimit extends JavaPlugin implements Listener {
         result.addProperty("open", current.schedule().isOpen(instant));
         Instant refill = current.refill().next(instant);
         if (refill != null) result.addProperty("nextRefill", DATE.format(refill.atZone(current.schedule().zone)));
+    }
+
+    private java.util.Map<String, Object> formFields(String file) throws IOException, InvalidConfigurationException {
+        var source = yaml(file);
+        var fields = new java.util.LinkedHashMap<String, Object>();
+        switch (file) {
+            case "config.yml" -> {
+                fields.put("default-time", source.getLong("default-time", 5));
+                fields.put("check-updates", source.getBoolean("check-updates", true));
+                fields.put("warning-minutes", source.get("warning-minutes", List.of(60, 30, 10, 5, 2, 1)));
+                fields.put("refill.mode", source.getString("refill.mode", "manual"));
+                fields.put("refill.day", source.getString("refill.day", "MONDAY"));
+                fields.put("refill.time", source.getString("refill.time", "00:00"));
+                fields.put("refill.minutes", source.getLong("refill.minutes", 60));
+            }
+            case "schedule.yml" -> {
+                fields.put("enabled", source.getBoolean("enabled"));
+                fields.put("timezone", source.getString("timezone"));
+                for (String section : List.of("days", "exceptions")) {
+                    var values = source.getConfigurationSection(section);
+                    fields.put(section, values == null ? java.util.Map.of() : values.getValues(false));
+                }
+            }
+            case "messages.yml" -> {
+                for (String key : messageDefaults.getKeys(true)) {
+                    if (!messageDefaults.isConfigurationSection(key)) {
+                        fields.put(key, source.getString(key, messageDefaults.getString(key)));
+                    }
+                }
+            }
+            default -> throw new IllegalArgumentException("Unknown TimeLimit file.");
+        }
+        return fields;
+    }
+
+    private String applyFields(String file, String original, JsonObject changes) throws IOException, InvalidConfigurationException {
+        var allowed = formFields(file);
+        var source = new YamlConfiguration();
+        source.loadFromString(original);
+        for (var entry : changes.entrySet()) {
+            String key = entry.getKey();
+            Object expected = allowed.get(key);
+            var value = entry.getValue();
+            if (expected instanceof String && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+                source.set(key, value.getAsString());
+            } else if (expected instanceof Boolean && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()) {
+                source.set(key, value.getAsBoolean());
+            } else if (expected instanceof Number && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
+                source.set(key, value.getAsBigDecimal().longValueExact());
+            } else if (expected instanceof List<?> && value.isJsonArray()) {
+                var minutes = new ArrayList<Long>();
+                for (var item : value.getAsJsonArray()) minutes.add(item.getAsBigDecimal().longValueExact());
+                source.set(key, minutes);
+            } else if (expected instanceof java.util.Map<?, ?> && value.isJsonObject()) {
+                var section = source.createSection(key);
+                for (var day : value.getAsJsonObject().entrySet()) {
+                    if (key.equals("days")) DayOfWeek.valueOf(day.getKey());
+                    else java.time.LocalDate.parse(day.getKey());
+                    var ranges = new ArrayList<String>();
+                    for (var range : day.getValue().getAsJsonArray()) ranges.add(range.getAsString());
+                    section.set(day.getKey(), ranges);
+                }
+            } else {
+                throw new IllegalArgumentException("Invalid TimeLimit field: " + key);
+            }
+        }
+        return source.saveToString();
     }
 
     private String editableSource(String file, String source) throws IOException, InvalidConfigurationException {

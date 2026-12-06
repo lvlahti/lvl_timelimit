@@ -5,7 +5,7 @@ A Minecraft Java server plugin for Paper and Purpur 26.3. Give players a playtim
 ## نصب یا ارتقا
 
 1. سرور را متوقف کنید. در صورت ارتقا یک کپی از پوشهٔ `plugins/lvl-timelimit/` بگیرید.
-2. فایل `lvl-timelimit-1.2.0.jar` را در `plugins/` بگذارید. هنگام ارتقا JAR نسخهٔ قبلی را جایگزین کنید تا فقط یک نسخه از پلاگین نصب باشد.
+2. فایل `lvl-timelimit-1.3.0.jar` را در `plugins/` بگذارید. هنگام ارتقا JAR نسخهٔ قبلی را جایگزین کنید تا فقط یک نسخه از پلاگین نصب باشد.
 3. سرور را روشن کنید. در اولین اجرا، پلاگین فایل‌های زیر را در `plugins/lvl-timelimit/` می‌سازد.
 
 | فایل | کاربرد |
@@ -112,7 +112,7 @@ With JDK 25 and Maven 3.9 installed, run the following in the repository root.
 mvn clean verify
 ```
 
-The installable plugin is `target/lvl-timelimit-1.2.0.jar`. SQLite is supplied by the server. The test suite covers accounting, schedule boundaries, customizable messages, migration and persistence using a temporary SQLite database.
+The installable plugin is `target/lvl-timelimit-1.3.0.jar`. SQLite is supplied by the server. The test suite covers accounting, schedule boundaries, customizable messages, migration and persistence using a temporary SQLite database.
 
 ## License
 
